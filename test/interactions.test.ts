@@ -92,3 +92,49 @@ describe('heatmaps', () => {
     expect(events).toEqual([])
   })
 })
+
+describe('dead clicks', () => {
+  let emitResource: (name: string) => void
+  const dead = () => events.filter((e) => e.interaction_type === 'dead_click')
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    emitResource = () => {}
+    vi.stubGlobal('PerformanceObserver', class {
+      constructor(private cb: (list: { getEntries: () => { name: string }[] }) => void) {}
+      observe() {
+        emitResource = (name) => this.cb({ getEntries: () => [{ name }] })
+      }
+      disconnect() {}
+    })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('flags a click on a button when nothing happens', async () => {
+    await start({ trackInteractions: true })
+    click(document.querySelector('button.buy')!)
+    await vi.advanceTimersByTimeAsync(3_100)
+    expect(dead()).toHaveLength(1)
+  })
+
+  it('does not flag a click that starts an app request', async () => {
+    await start({ trackInteractions: true })
+    click(document.querySelector('button.buy')!)
+    emitResource(`${location.origin}/api/cart?add=1`)
+    await vi.advanceTimersByTimeAsync(3_100)
+    expect(dead()).toEqual([])
+  })
+
+  it("ignores the SDK's own uploads", async () => {
+    await start({ trackInteractions: true })
+    click(document.querySelector('button.buy')!)
+    emitResource(`${location.origin}/rum/ingest?api_key=k`)
+    emitResource(`${location.origin}/rum/replay/ingest`)
+    emitResource(`${location.origin}/api/v1/rum/config/clicks?api_key=k`)
+    await vi.advanceTimersByTimeAsync(3_100)
+    expect(dead()).toHaveLength(1)
+  })
+})
