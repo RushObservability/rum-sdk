@@ -81,9 +81,11 @@ export function redactBody(body: unknown): string | undefined {
   return text.slice(0, MAX_BODY_CHARS)
 }
 
-function emit(url: string, durationMs: number, ids: [string, string], attrs: Record<string, unknown>, error?: string): void {
+/** `start` is the performance.now() at send; the event is stamped then, not at the response. */
+function emit(url: string, start: number, durationMs: number, ids: [string, string], attrs: Record<string, unknown>, error?: string): void {
   pushEvent({
     event_type: 'resource',
+    timestamp: Math.round((performance.timeOrigin + start) * 1_000_000),
     event_name: sanitizeUrl(url),
     duration_ms: durationMs,
     trace_id: ids[0],
@@ -128,17 +130,17 @@ function patchFetch(): void {
         if (capture.bodies && TEXT_BODY.test(response.headers.get('content-type') ?? '')) {
           // Read a clone so the app still owns the body; never block the app.
           response.clone().text().then(
-            (text) => emit(url, durationMs, ids, { ...attrs, response_body: redactBody(text) }),
-            () => emit(url, durationMs, ids, attrs),
+            (text) => emit(url, start, durationMs, ids, { ...attrs, response_body: redactBody(text) }),
+            () => emit(url, start, durationMs, ids, attrs),
           )
         } else {
-          emit(url, durationMs, ids, attrs)
+          emit(url, start, durationMs, ids, attrs)
         }
       }
       return response
     } catch (err) {
       if (getConfig()?.trackResources) {
-        emit(url, performance.now() - start, ids, attrs, err instanceof Error ? err.message : 'fetch failed')
+        emit(url, start, performance.now() - start, ids, attrs, err instanceof Error ? err.message : 'fetch failed')
       }
       throw err
     }
@@ -211,7 +213,7 @@ function patchXHR(): void {
             type === '' || type === 'text' ? this.responseText : type === 'json' ? JSON.stringify(this.response) : undefined,
           )
         }
-        emit(url, performance.now() - start, ids, attrs, failed ? 'XHR network error' : undefined)
+        emit(url, start, performance.now() - start, ids, attrs, failed ? 'XHR network error' : undefined)
       })
     }
 

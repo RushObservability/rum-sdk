@@ -125,6 +125,15 @@ describe('resource events', () => {
     expect(attrs(events[0])).toEqual({ method: 'PUT', status: 201, url_path: '/users/1' })
   })
 
+  it('stamps the event at the request start so its span encloses backend spans', async () => {
+    await start({ trackResources: true })
+    const now = vi.spyOn(performance, 'now').mockReturnValueOnce(1_000).mockReturnValue(1_250)
+    await fetch('https://api.test/users')
+    now.mockRestore()
+    expect(events[0].duration_ms).toBe(250)
+    expect(events[0].timestamp).toBe(Math.round((performance.timeOrigin + 1_000) * 1_000_000))
+  })
+
   it('keeps NetworkError with status 0 on failed fetches', async () => {
     await start({ trackResources: true })
     appFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'))
