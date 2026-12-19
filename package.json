@@ -29,7 +29,8 @@
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run && npm run size",
+    "size": "tsup --silent && node scripts/check-size.mjs",
     "test:browser": "playwright test",
     "test:watch": "vitest"
   },
