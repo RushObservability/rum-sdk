@@ -39,6 +39,35 @@ function describeTarget(el: Element): string {
   return `${tag}${id}${classes}${text ? ` "${text}"` : ''}`
 }
 
+/** CSS path of up to 5 levels, stopping at an id, with :nth-of-type where needed. */
+export function cssPath(el: Element): string {
+  const parts: string[] = []
+  for (let e: Element | null = el; e && e !== document.documentElement && parts.length < 5; e = e.parentElement) {
+    const tag = e.tagName.toLowerCase()
+    if (e.id) {
+      parts.unshift(`${tag}#${e.id}`)
+      break
+    }
+    const siblings = e.parentElement ? Array.from(e.parentElement.children).filter((c) => c.tagName === e!.tagName) : []
+    parts.unshift(siblings.length > 1 ? `${tag}:nth-of-type(${siblings.indexOf(e) + 1})` : tag)
+  }
+  return parts.join(' > ')
+}
+
+/** Click position for heatmaps; y is viewport-relative inside position:fixed elements. */
+function clickAttributes(event: MouseEvent, el: Element) {
+  let fixed = false
+  for (let e: Element | null = el; e && !fixed; e = e.parentElement) fixed = getComputedStyle(e).position === 'fixed'
+  const vw = window.innerWidth
+  return {
+    selector: cssPath(el),
+    x_pct: vw ? Math.round((event.clientX / vw) * 10_000) / 10_000 : 0,
+    y_px: Math.round(fixed ? event.clientY : event.pageY),
+    vw,
+    fixed,
+  }
+}
+
 /** Detect a rage click; emits one frustration event when the threshold trips. */
 function detectRageClick(el: Element, target: string): void {
   const now = Date.now()
@@ -119,10 +148,21 @@ export function initInteractions(): void {
 
   clickListener = (event: MouseEvent): void => {
     const target = event.target as Element | null
-    if (!target) return
+    if (!target?.closest || target.closest('[data-rush-no-capture]')) return
+    const cfg = getConfig()
+
+    if (cfg?.trackHeatmaps) {
+      const attrs = clickAttributes(event, target)
+      pushEvent({
+        event_type: 'heatmap',
+        interaction_type: 'click',
+        interaction_target: attrs.selector,
+        attributes: JSON.stringify(attrs),
+      })
+    }
 
     const interactive = target.closest(INTERACTIVE_SELECTORS)
-    if (!interactive) return
+    if (!interactive || !cfg?.trackInteractions) return
 
     const descriptor = describeTarget(interactive)
 
@@ -133,6 +173,7 @@ export function initInteractions(): void {
       event_type: 'interaction',
       interaction_type: 'click',
       interaction_target: descriptor,
+      attributes: JSON.stringify(clickAttributes(event, interactive)),
     })
 
     detectRageClick(interactive, descriptor)
