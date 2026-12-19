@@ -17,7 +17,7 @@ Wire format v2. Every new field is optional; older Rush backends ignore what the
 
 ### Clicks and network
 - Click `interaction` events add `{selector, x_pct, y_px, vw, fixed}`; **`trackHeatmaps`** emits a `heatmap` event for clicks on any element; `[data-rush-no-capture]` skips an element and its children.
-- **Trace propagation no longer needs `trackResources`**, never overwrites an app's `traceparent`, and adds `baggage: session.id=<id>`. Cross-origin APIs must allow the `baggage` header.
+- **Trace propagation no longer needs `trackResources`**, never overwrites an app's `traceparent`, and adds `baggage: session.id=<id>`. **Behavior change**: apps that set `propagateTraces` without `trackResources` now send trace headers, and every matching cross-origin API must list `baggage` (and `traceparent`) in `Access-Control-Allow-Headers`, or the browser's preflight blocks the request.
 - `resource` events: `attributes: {method, status, url_path}`; XHR network errors now report `error_type: "NetworkError"` like fetch. Opt-in **`networkCapture`** adds redacted headers and bodies (10 KB cap).
 
 ### Replay
