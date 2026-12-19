@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.4.0
+
+Wire format v2. Every new field is optional; older Rush backends ignore what they do not know.
+
+### Web analytics
+- **Meta**: `anonymous_id` (persistent, localStorage `rush_rum_aid`), the session's landing-page `utm_source`/`utm_medium`/`utm_campaign`/`utm_term`/`utm_content`, `timezone`, `language`, `viewport_width`, `viewport_height`, `sdk_version`.
+- **Page views** (**behavior change**): no `trace_id`/`span_id` any more (they never reached a backend). `attributes: {pageview_id, navigation_type: "hard"|"soft"}`; only the hard view reports `duration_ms` (the load time, now measured after `load`), soft views send 0. `pushState`/`replaceState` count only when the path (or path+query with `captureQueryParams`) changes. Events queued before a navigation are sent with the old page.
+- **`pageleave`** events on SPA navigation and `pagehide`: visible time and `max_scroll_pct`.
+- **`identify`**: `setUser({ id, ...traits })` sends the traits once per call.
+
+### Errors, console, vitals
+- **`captureException(error, attributes?)`**; errors carry `attributes: {handled}`, append `error.cause` chains as `Caused by:` blocks, are rate limited per `error_type` (10, refilling 1/s), and drop browser-extension noise unless `captureExtensionErrors`.
+- **`trackConsole`** (`true` = warn + error): `console` events, max 20 per 10 s, 1,000 chars.
+- **Web vitals attribution**: LCP element/url/phases and INP target/type/phases. CLS stays unattributed.
+
+### Clicks and network
+- Click `interaction` events add `{selector, x_pct, y_px, vw, fixed}`; **`trackHeatmaps`** emits a `heatmap` event for clicks on any element; `[data-rush-no-capture]` skips an element and its children.
+- **Trace propagation no longer needs `trackResources`**, never overwrites an app's `traceparent`, and adds `baggage: session.id=<id>`. Cross-origin APIs must allow the `baggage` header.
+- `resource` events: `attributes: {method, status, url_path}`; XHR network errors now report `error_type: "NetworkError"` like fetch. Opt-in **`networkCapture`** adds redacted headers and bodies (10 KB cap).
+
+### Replay
+- **Replay honors `sampleRate`** (previously every session recorded) plus a new `replaySampleRate`.
+- `replayMode: 'on-error'` (60 s ring buffer, upload starts on the first error), `replayMaxDurationMs` (default 1 h), a 5-minute idle pause, rrweb mousemove/scroll/input sampling.
+- Chunks retry like event batches and honor `compress`.
+
+### Consent, auth, config
+- `optOut()`, `optIn()`, `hasOptedOut()`, `optOutByDefault`, `respectDoNotTrack` (DNT or GPC), `persistence: 'memory'`.
+- `apiKey`: sent as `?api_key=` on ingest, replay and remote-config URLs.
+- `remoteConfig`: per-app overrides from `GET /api/v1/rum/config/{app}`, once per session.
+
+### Tooling
+- `npm test` enforces a gzip budget: ESM ≤ 10,240 B, IIFE ≤ 14,336 B.
+- README: `trackResources` covers fetch/XHR only and `trackInteractions` covers clicks only (the docs claimed resource timing and input events).
+
+## 0.3.0
+
+- Trace headers on `fetch(Request)` keep the request's own headers, body and method, and never mutate the caller's `Request`/`Headers`.
+- SDK uploads (events, retries, offline drains, replay, the unload XHR) are marked internal, so they never produce `resource` events or trace headers.
+- Replay full snapshots upload immediately; keepalive is used only within the browser's 64 KiB budget, falling back to an ordinary fetch.
+- Playwright browser tests in CI.
+
 ## 0.2.0
 
 ### Reliability (P1)
