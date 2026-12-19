@@ -14,7 +14,8 @@ import {
   optIn,
 } from './core'
 import { initVitals } from './vitals'
-import { initErrors, destroyErrors } from './errors'
+import { initErrors, destroyErrors, captureException } from './errors'
+import { initConsole, destroyConsole } from './console'
 import { initPageViews } from './pageview'
 import { initInteractions, destroyInteractions } from './interactions'
 import { initResources } from './resources'
@@ -55,6 +56,7 @@ export function makeRushRUM(replay?: ReplayModule) {
       if (config.trackLongTasks !== false) initPerformance()
       if (config.trackInteractions === true || config.trackHeatmaps === true) initInteractions()
       if (config.trackResources === true || config.propagateTraces) initResources()
+      if (config.trackConsole) initConsole(config.trackConsole === true ? ['warn', 'error'] : config.trackConsole)
       if (config.trackSessionReplay === true) {
         if (replay) {
           replay.init(config)
@@ -115,6 +117,9 @@ export function makeRushRUM(replay?: ReplayModule) {
       clearGlobalAttrs()
     },
 
+    /** Report a handled error; attributes are merged into `{ handled: true }`. */
+    captureException,
+
     /** Force flush the event queue. */
     flush,
 
@@ -127,6 +132,7 @@ export function makeRushRUM(replay?: ReplayModule) {
       destroyPerformance()
       destroyInteractions()
       destroyErrors()
+      destroyConsole()
       if (replay) replay.destroy()
       destroyCore()
     },
