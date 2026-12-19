@@ -243,3 +243,78 @@ test('oversized UTF-8 unload bodies and rejected keepalive requests fall back to
   expect(Buffer.byteLength(uploads.find((u) => u.path === '/large-final-chunk')!.body)).toBe(80_000)
   expect(uploads.filter((u) => u.path === '/quota-fallback')).toHaveLength(1)
 })
+
+test('propagation without resource tracking adds baggage and keeps an app traceparent on fetch and XHR', async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    window.sdkTest.RushRUM.destroy()
+    window.sdkTest.RushRUM.init({
+      endpoint: '/events', app: { name: 'propagation' }, trackPageViews: false, trackWebVitals: false,
+      trackErrors: false, trackLongTasks: false, propagateTraces: { origins: [/\/echo/] },
+      beforeSend(event) { window.events.push(event); return event },
+    })
+    const appTrace = `00-${'a'.repeat(32)}-${'b'.repeat(16)}-01`
+    const fetched = await (await fetch('/echo', { headers: { traceparent: appTrace, baggage: 'tenant=acme' } })).json()
+    const xhr = await new Promise<any>((resolve) => {
+      const req = new XMLHttpRequest()
+      req.open('GET', '/echo')
+      req.setRequestHeader('baggage', 'tenant=acme')
+      req.onload = () => resolve(JSON.parse(req.responseText))
+      req.send()
+    })
+    return { fetched: fetched.headers, xhr: xhr.headers, sid: sessionStorage.getItem('rush_rum_sid'), events: window.events }
+  })
+  expect(result.fetched.traceparent).toBe(`00-${'a'.repeat(32)}-${'b'.repeat(16)}-01`)
+  expect(result.fetched.baggage).toBe(`tenant=acme,session.id=${result.sid}`)
+  expect(result.xhr.traceparent).toMatch(/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/)
+  expect(result.xhr.baggage).toBe(`tenant=acme, session.id=${result.sid}`)
+  expect(result.events).toEqual([])
+})
+
+test('clicks report page coordinates, fixed elements use viewport y, and no-capture is skipped', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 600 })
+  await page.evaluate(() => {
+    window.sdkTest.RushRUM.destroy()
+    document.body.innerHTML = `
+      <div style="height: 3000px"><button id="buy" style="margin-top: 1500px">Buy</button></div>
+      <nav style="position: fixed; top: 0; left: 0"><a href="#top">Top</a></nav>
+      <div data-rush-no-capture><button>Private</button></div>`
+    window.sdkTest.RushRUM.init({
+      endpoint: '/events', app: { name: 'clicks' }, trackPageViews: false, trackWebVitals: false,
+      trackErrors: false, trackLongTasks: false, trackInteractions: true, trackHeatmaps: true,
+      beforeSend(event) { window.events.push(event); return event },
+    })
+  })
+  // Real (trusted) clicks: Playwright scrolls the button into view first.
+  await page.click('#buy')
+  await page.click('nav a')
+  await page.click('[data-rush-no-capture] button')
+  const events = await page.evaluate(() =>
+    window.events.map((e) => ({ type: e.event_type, ...JSON.parse(e.attributes!) })))
+  const [heatBuy, buy, heatNav, nav] = events
+  expect(events).toHaveLength(4)
+  expect(heatBuy).toMatchObject({ type: 'heatmap', selector: 'button#buy', fixed: false, vw: 1000 })
+  expect(buy).toMatchObject({ type: 'interaction', selector: 'button#buy', fixed: false, y_px: heatBuy.y_px })
+  expect(buy.y_px).toBeGreaterThan(1500)
+  expect(nav).toMatchObject({ type: 'interaction', selector: 'body > nav > a', fixed: true })
+  expect(nav.y_px).toBeLessThan(50)
+  expect(heatNav.x_pct).toBeLessThan(0.05)
+})
+
+test('apiKey rides on the beacon URL and pageleave is sent on pagehide', async ({ page }) => {
+  await page.evaluate(() => {
+    window.sdkTest.RushRUM.destroy()
+    window.sdkTest.RushRUM.init({
+      endpoint: '/events', apiKey: 'rum_test', app: { name: 'beacon' }, trackWebVitals: false,
+      trackErrors: false, trackLongTasks: false,
+    })
+    history.pushState(null, '', '/second')
+    window.dispatchEvent(new Event('pagehide'))
+  })
+  const sentEvents = () => uploads.filter((u) => u.path === '/events?api_key=rum_test').flatMap((u) => JSON.parse(u.body).events)
+  await expect.poll(() => sentEvents().length).toBe(4)
+  const sent = sentEvents()
+  expect(sent.map((e: RumEvent) => e.event_type)).toEqual(['pageview', 'pageleave', 'pageview', 'pageleave'])
+  const hard = sent[0]
+  expect(JSON.parse(hard.attributes).navigation_type).toBe('hard')
+  expect(hard.duration_ms).toBeGreaterThan(0)
+})
