@@ -73,10 +73,11 @@ describe('replay uploads', () => {
     expect(vi.mocked(fetch).mock.calls[0][1]?.keepalive).toBe(false)
   })
 
-  it('handles failed uploads without throwing into the application', async () => {
+  it('retries failed uploads without an offline buffer or throwing into the application', async () => {
     vi.mocked(fetch).mockRejectedValue(new TypeError('offline'))
     emit({ type: 2, data: {} })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(fetch).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(fetch).toHaveBeenCalledTimes(4) // 1 + 3 retries
+    expect(localStorage.getItem('rush_rum_buf_v1')).toBeNull()
   })
 })
