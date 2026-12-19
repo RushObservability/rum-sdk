@@ -313,8 +313,11 @@ test('apiKey rides on the beacon URL and pageleave is sent on pagehide', async (
   const sentEvents = () => uploads.filter((u) => u.path === '/events?api_key=rum_test').flatMap((u) => JSON.parse(u.body).events)
   await expect.poll(() => sentEvents().length).toBe(4)
   const sent = sentEvents()
-  expect(sent.map((e: RumEvent) => e.event_type)).toEqual(['pageview', 'pageleave', 'pageview', 'pageleave'])
-  const hard = sent[0]
-  expect(JSON.parse(hard.attributes).navigation_type).toBe('hard')
+  // Two beacons race, so compare per page view rather than by arrival order.
+  const byView = (type: string) => sent.filter((e: RumEvent) => e.event_type === type).map((e: RumEvent) => JSON.parse(e.attributes!))
+  const views = byView('pageview')
+  expect(views.map((v: any) => v.navigation_type).sort()).toEqual(['hard', 'soft'])
+  expect(byView('pageleave').map((l: any) => l.pageview_id).sort()).toEqual(views.map((v: any) => v.pageview_id).sort())
+  const hard = sent.find((e: RumEvent) => e.event_type === 'pageview' && JSON.parse(e.attributes!).navigation_type === 'hard')
   expect(hard.duration_ms).toBeGreaterThan(0)
 })
