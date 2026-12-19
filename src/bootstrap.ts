@@ -16,6 +16,7 @@ import {
 import { initVitals } from './vitals'
 import { initErrors, destroyErrors, captureException } from './errors'
 import { initConsole, destroyConsole } from './console'
+import { withRemoteConfig } from './remote'
 import { initPageViews } from './pageview'
 import { initInteractions, destroyInteractions } from './interactions'
 import { initResources } from './resources'
@@ -37,33 +38,48 @@ export interface ReplayModule {
  * core can ship as a full npm package or a lean replay-less CDN bundle.
  */
 export function makeRushRUM(replay?: ReplayModule) {
+  let remotePending = false
+
+  function start(config: RushRUMConfig): void {
+    configure(config)
+
+    if (config.trackWebVitals !== false) initVitals()
+    if (config.trackErrors !== false) initErrors()
+    if (config.trackPageViews !== false) initPageViews()
+    if (config.trackLongTasks !== false) initPerformance()
+    if (config.trackInteractions === true || config.trackHeatmaps === true) initInteractions()
+    if (config.trackResources === true || config.propagateTraces) initResources()
+    if (config.trackConsole) initConsole(config.trackConsole === true ? ['warn', 'error'] : config.trackConsole)
+    if (config.trackSessionReplay === true) {
+      if (replay) {
+        replay.init(config)
+      } else {
+        console.warn('[RushRUM] session replay is not available in this build; use the npm package (@rushobservability/rum-sdk).')
+      }
+    }
+  }
+
   return {
     init(config: RushRUMConfig): void {
       // No-op outside the browser (SSR / Node) so importing + init in a universal
       // app (Next.js, etc.) doesn't throw on window/navigator/history access.
       if (typeof window === 'undefined') return
       // Guard against double init() — prevents duplicate subscriptions/timers.
-      if (isInitialized()) {
+      if (isInitialized() || remotePending) {
         console.warn('[RushRUM] init() called more than once; ignoring.')
         return
       }
-
-      configure(config)
-
-      if (config.trackWebVitals !== false) initVitals()
-      if (config.trackErrors !== false) initErrors()
-      if (config.trackPageViews !== false) initPageViews()
-      if (config.trackLongTasks !== false) initPerformance()
-      if (config.trackInteractions === true || config.trackHeatmaps === true) initInteractions()
-      if (config.trackResources === true || config.propagateTraces) initResources()
-      if (config.trackConsole) initConsole(config.trackConsole === true ? ['warn', 'error'] : config.trackConsole)
-      if (config.trackSessionReplay === true) {
-        if (replay) {
-          replay.init(config)
-        } else {
-          console.warn('[RushRUM] session replay is not available in this build; use the npm package (@rushobservability/rum-sdk).')
-        }
+      if (config.remoteConfig === true && !hasOptedOut(config)) {
+        // Capture starts once the overrides are known (at most 1.5 s).
+        remotePending = true
+        void withRemoteConfig(config).then((merged) => {
+          if (!remotePending) return // destroy() ran meanwhile
+          remotePending = false
+          if (merged) start(merged)
+        })
+        return
       }
+      start(config)
     },
 
     /** Send a custom event. */
@@ -128,6 +144,7 @@ export function makeRushRUM(replay?: ReplayModule) {
      * init() (tests, SPA hot-reload). Tears down every instrumentation.
      */
     destroy(): void {
+      remotePending = false
       // Tear down instrumentation first (they call pushEvent → core), then core.
       destroyPerformance()
       destroyInteractions()
