@@ -25,7 +25,11 @@ export function initResources(): void {
 function shouldTraceOrigin(url: string): boolean {
   const cfg = getConfig()
   if (!cfg?.propagateTraces?.origins || hasOptedOut()) return false
-  return cfg.propagateTraces.origins.some((re) => re.test(url))
+  let abs = url
+  try {
+    abs = new URL(url, location.href).href // fetch('/api') must match an origin pattern
+  } catch { /* unparsable → test as given */ }
+  return cfg.propagateTraces.origins.some((re) => re.test(abs))
 }
 
 function randomHex(bytes: number): string {

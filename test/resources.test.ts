@@ -85,6 +85,17 @@ describe('trace propagation', () => {
     expect(events[0]).toMatchObject({ trace_id: 'a'.repeat(32), span_id: 'b'.repeat(16) })
   })
 
+  it('matches relative fetch and XHR URLs against the page origin', async () => {
+    const origin = new RegExp(`^${location.origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`)
+    await start({ propagateTraces: { origins: [origin] } })
+    await fetch('/gw/articles')
+    expect(sentHeaders().get('traceparent')).toMatch(/^00-/)
+    const xhr = new XMLHttpRequest()
+    xhr.open('GET', '/gw/x')
+    xhr.send()
+    expect((xhr as unknown as FakeXHR).headers.map(([n]) => n)).toContain('traceparent')
+  })
+
   it('skips non-matching origins and opted-out users', async () => {
     await start()
     await fetch('https://other.test/x')
