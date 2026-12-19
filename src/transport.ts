@@ -103,7 +103,7 @@ async function gzip(body: string): Promise<Blob> {
  * Non-retryable 4xx (other than 429) resolve true so we don't loop forever on a
  * permanently-rejected payload.
  */
-async function sendOnce(url: string, body: string, compress: boolean): Promise<boolean> {
+async function sendOnce(url: string, body: string, compress: boolean, keepalive = true): Promise<boolean> {
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
     let payload: BodyInit = body
@@ -115,7 +115,7 @@ async function sendOnce(url: string, body: string, compress: boolean): Promise<b
         payload = body // compression failed — fall back to plain JSON
       }
     }
-    const res = await internalFetch(url, { method: 'POST', headers, body: payload, keepalive: true })
+    const res = await internalFetch(url, { method: 'POST', headers, body: payload, keepalive })
     if (res.status === 429 || res.status >= 500) return false
     return true
   } catch {
@@ -125,20 +125,22 @@ async function sendOnce(url: string, body: string, compress: boolean): Promise<b
 
 /**
  * Send a batch with retry/backoff. If it still fails (or we're offline), the
- * batch is persisted to the offline buffer for a later drain. Never throws.
+ * batch is persisted to the offline buffer for a later drain, unless `persist`
+ * is false (replay chunks, memory persistence). Never throws.
  */
-export async function sendBatch(url: string, body: string, compress: boolean): Promise<void> {
-  if (!isOnline()) {
-    persistBatch(url, body)
-    return
-  }
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    const ok = await sendOnce(url, body, compress)
-    if (ok) return
+export async function sendBatch(
+  url: string,
+  body: string,
+  compress: boolean,
+  keepalive = true,
+  persist = true,
+): Promise<void> {
+  for (let attempt = 0; attempt <= MAX_RETRIES && isOnline(); attempt++) {
+    if (await sendOnce(url, body, compress, keepalive)) return
     if (attempt < MAX_RETRIES) await sleep(backoffDelay(attempt))
   }
-  // Exhausted retries — stash for later.
-  persistBatch(url, body)
+  // Offline or exhausted retries — stash for later.
+  if (persist) persistBatch(url, body)
 }
 
 /**
