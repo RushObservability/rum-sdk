@@ -54,7 +54,7 @@ export function makeRushRUM(replay?: ReplayModule) {
       if (config.trackPageViews !== false) initPageViews()
       if (config.trackLongTasks !== false) initPerformance()
       if (config.trackInteractions === true) initInteractions()
-      if (config.trackResources === true) initResources()
+      if (config.trackResources === true || config.propagateTraces) initResources()
       if (config.trackSessionReplay === true) {
         if (replay) {
           replay.init(config)
